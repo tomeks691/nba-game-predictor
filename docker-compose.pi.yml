@@ -1,0 +1,57 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database - ML System Only
+  postgres_ml:
+    image: postgres:16-alpine
+    container_name: nba_ml_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nba_ml_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nba_ml_password}
+      POSTGRES_DB: ${POSTGRES_DB:-nba_ml_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "5433:5432"  # Port 5433 (5432 zajęty przez istniejący postgres)
+    volumes:
+      - postgres_ml_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nba_ml_user} -d ${POSTGRES_DB:-nba_ml_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - nba_ml_network
+
+  # Data Collector Service (APScheduler + Results Fetcher)
+  collector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nba_ml_collector
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-nba_ml_user}:${POSTGRES_PASSWORD:-nba_ml_password}@postgres_ml:5432/${POSTGRES_DB:-nba_ml_db}
+      - NBA_API_URL=${NBA_API_URL:-http://localhost:8000}
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - TZ=Europe/Warsaw
+    volumes:
+      - ./src:/app/src
+      - ./scripts:/app/scripts
+      - ./data:/app/data
+      - ./logs:/app/logs
+    depends_on:
+      postgres_ml:
+        condition: service_healthy
+    networks:
+      - nba_ml_network
+    command: python src/scheduler.py
+
+volumes:
+  postgres_ml_data:
+    driver: local
+
+networks:
+  nba_ml_network:
+    driver: bridge
